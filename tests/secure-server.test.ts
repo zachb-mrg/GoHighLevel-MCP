@@ -2,6 +2,7 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client as NewClient, StreamableHTTPClientTransport as NewTransport } from '@modelcontextprotocol/client';
 import { GHLApiClient } from '../src/clients/ghl-api-client';
 import { assertSameLocation, buildRegistry, createApp } from '../src/secure-server';
 
@@ -108,4 +109,16 @@ test('object record updates keep locationId out of the body; contact custom fiel
   last = seen[seen.length - 1];
   expect(last.body.customFields).toEqual([{ id: 'f', field_value: 'v' }]);
   await c.close();
+});
+
+test('works with the 2026-07-28 protocol that Claude opens with', async () => {
+  for (const mode of ['auto', { pin: '2026-07-28' }] as any[]) {
+    const c = new NewClient({ name: 't', version: '1' }, { versionNegotiation: { mode } } as any);
+    await c.connect(new NewTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${KEY}` } } }));
+    expect((await c.listTools()).tools.length).toBe(227);
+    expect(text(await c.callTool({ name: 'which_sub_account', arguments: {} }))).toContain('"match": true');
+    const r: any = await c.callTool({ name: 'list_transactions', arguments: { altId: 'other' } });
+    expect(r.isError).toBe(true);
+    await c.close();
+  }
 });

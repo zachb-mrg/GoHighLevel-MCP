@@ -12,9 +12,9 @@
  */
 import express from 'express';
 import { createHash, timingSafeEqual } from 'crypto';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { createMcpHandler, Server } from '@modelcontextprotocol/server';
+import { toNodeHandler } from '@modelcontextprotocol/node';
+import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import * as dotenv from 'dotenv';
 
 import { GHLApiClient } from './clients/ghl-api-client';
@@ -169,20 +169,20 @@ export function createApp(registry: Registry, accessKey: string, label: string):
 
   const buildServer = () => {
     const server = new Server({ name: `ghl-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, version: '2.0.0' }, { capabilities: { tools: {} } });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: registry.tools }));
-    server.setRequestHandler(CallToolRequestSchema, async request => {
+    server.setRequestHandler('tools/list', async () => ({ tools: registry.tools as any[] }));
+    server.setRequestHandler('tools/call', async request => {
       const { name, arguments: args } = request.params;
       const handler = registry.handlers.get(name);
-      if (!handler) throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
+      if (!handler) return { isError: true, content: [{ type: 'text' as const, text: `Unknown tool: ${name}` }] };
       try {
         const result = await handler(name, args);
         console.log(`[tool] ${name} ok`);
-        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) ?? 'null' }] };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) ?? 'null' }] };
       } catch (error) {
         // Message only: raw axios errors carry the GHL token in their headers.
         const message = error instanceof Error ? error.message : String(error);
         console.error(`[tool] ${name} failed`);
-        return { isError: true, content: [{ type: 'text', text: `Tool failed: ${message}` }] };
+        return { isError: true, content: [{ type: 'text' as const, text: `Tool failed: ${message}` }] };
       }
     });
     return server;
@@ -197,16 +197,20 @@ export function createApp(registry: Registry, accessKey: string, label: string):
     res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'unauthorized' });
   };
 
+  // Speaks both the 2026-07-28 protocol and the older 2025 one, building a fresh
+  // server for every request either way.
+  const handle = toNodeHandler(createMcpHandler(() => buildServer(), {
+    onerror: error => console.error(`[mcp] rejected: ${error.message.slice(0, 200)}`)
+  }));
   const mcp: express.RequestHandler = async (req, res) => {
-    const server = buildServer();
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    res.on('close', () => { void transport.close(); void server.close(); });
     try {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      await handle(req, res, req.body);
     } catch {
       console.error('[mcp] request failed');
       if (!res.headersSent) res.status(500).json({ error: 'internal error' });
+    }
+    if (res.statusCode >= 400) {
+      console.error(`[mcp] ${res.statusCode} method=${String(req.body?.method).slice(0, 60)} version=${String(req.headers['mcp-protocol-version']).slice(0, 20)}`);
     }
   };
   const notAllowed: express.RequestHandler = (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method not allowed' }); };
