@@ -10,6 +10,7 @@
  *  - Payments and invoices are read only, plus draft invoices. Nothing here
  *    sends an invoice, moves money, or changes payment provider settings.
  */
+import './node-polyfill';
 import express from 'express';
 import { createHash, timingSafeEqual } from 'crypto';
 import { createMcpHandler, Server } from '@modelcontextprotocol/server';
@@ -159,35 +160,6 @@ export function buildRegistry(client: GHLApiClient, locationId: string, label: s
   return { tools, handlers };
 }
 
-const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
-const dropNulls = (v: any): any => {
-  if (Array.isArray(v)) return v.map(dropNulls);
-  if (!isObj(v)) return v;
-  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)]));
-};
-
-/**
- * The MCP library rejects a whole request over one spare top level field or a
- * null in the protocol fields. Claude sends such messages, so tidy them first.
- * Tool arguments are passed through untouched.
- */
-export function tidyRequest(body: unknown): { body: unknown; changed: string[] } {
-  if (!isObj(body) || typeof body.method !== 'string') return { body, changed: [] };
-  const changed = Object.keys(body).filter(k => !['jsonrpc', 'id', 'method', 'params'].includes(k));
-  if (body.jsonrpc !== '2.0') changed.push('jsonrpc');
-  const out: Record<string, any> = { jsonrpc: '2.0', method: body.method };
-  if (body.id !== undefined && body.id !== null) out.id = body.id;
-  if (isObj(body.params)) {
-    const { arguments: args, ...rest } = body.params;
-    out.params = dropNulls(rest);
-    if (isObj(args)) out.params.arguments = args;
-    if (JSON.stringify(rest) !== JSON.stringify(dropNulls(rest))) {
-      changed.push(...Object.keys(rest).filter(k => JSON.stringify(rest[k]) !== JSON.stringify(dropNulls(rest[k]))).map(k => `params.${k}`));
-    }
-  }
-  return { body: out, changed };
-}
-
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
 export function createApp(registry: Registry, accessKey: string, label: string): express.Express {
@@ -232,16 +204,14 @@ export function createApp(registry: Registry, accessKey: string, label: string):
     onerror: error => console.error(`[mcp] rejected: ${error.message.slice(0, 200)}`)
   }));
   const mcp: express.RequestHandler = async (req, res) => {
-    const { body, changed } = tidyRequest(req.body);
-    if (changed.length) console.log(`[mcp] tidied ${changed.join(', ').slice(0, 200)}`);
     try {
-      await handle(req, res, body);
+      await handle(req, res, req.body);
     } catch {
       console.error('[mcp] request failed');
       if (!res.headersSent) res.status(500).json({ error: 'internal error' });
     }
     if (res.statusCode >= 400) {
-      console.error(`[mcp] ${res.statusCode} method=${String(req.body?.method).slice(0, 60)} version=${String(req.headers['mcp-protocol-version']).slice(0, 20)} topKeys=${isObj(req.body) ? Object.keys(req.body).join(',').slice(0, 200) : typeof req.body} idType=${typeof req.body?.id} paramKeys=${isObj(req.body?.params) ? Object.keys(req.body.params).join(',').slice(0, 200) : typeof req.body?.params}`);
+      console.error(`[mcp] ${res.statusCode} method=${String(req.body?.method).slice(0, 60)} version=${String(req.headers['mcp-protocol-version']).slice(0, 20)}`);
     }
   };
   const notAllowed: express.RequestHandler = (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method not allowed' }); };
@@ -278,7 +248,7 @@ if (require.main === module) {
     const registry = buildRegistry(client, locationId, label);
     const port = parseInt(process.env.PORT || '8000', 10);
     createApp(registry, accessKey, label).listen(port, '0.0.0.0', () => {
-      console.log(`[startup] ${label} locked to ${locationId}, ${registry.tools.length} tools, port ${port}`);
+      console.log(`[startup] node ${process.version}, ${label} locked to ${locationId}, ${registry.tools.length} tools, port ${port}`);
     });
   } catch (error) {
     console.error(`[startup] ${error instanceof Error ? error.message : 'failed'}`);
