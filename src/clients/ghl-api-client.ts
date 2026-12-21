@@ -2897,7 +2897,7 @@ export class GHLApiClient {
 
       const recordingResponse: GHLMessageRecordingResponse = {
         audioData: response.data,
-        contentType: response.headers['content-type'] || 'audio/x-wav',
+        contentType: String(response.headers['content-type'] || 'audio/x-wav'),
         contentDisposition: response.headers['content-disposition'] || 'attachment; filename=audio.wav'
       };
 
@@ -3915,9 +3915,12 @@ export class GHLApiClient {
         locationId: updateData.locationId || this.config.locationId
       };
 
+      // GHL takes locationId in the query only and rejects it in the body (422).
+      const { locationId: _omit, ...body } = updateData;
+
       const response: AxiosResponse<GHLObjectRecordResponse> = await this.axiosInstance.put(
         `/objects/${schemaKey}/records/${recordId}`,
-        updateData,
+        body,
         { params: queryParams }
       );
 

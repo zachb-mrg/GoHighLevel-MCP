@@ -118,7 +118,18 @@ export class ContactTools {
             lastName: { type: 'string', description: 'Contact last name' },
             email: { type: 'string', description: 'Contact email address' },
             phone: { type: 'string', description: 'Contact phone number' },
-            tags: { type: 'array', items: { type: 'string' }, description: 'Tags to assign to contact' }
+            tags: { type: 'array', items: { type: 'string' }, description: 'Tags to assign to contact' },
+            address1: { type: 'string', description: 'Street address' },
+            city: { type: 'string', description: 'City' },
+            state: { type: 'string', description: 'State' },
+            postalCode: { type: 'string', description: 'Postal code' },
+            source: { type: 'string', description: 'Contact source' },
+            assignedTo: { type: 'string', description: 'User ID of the contact owner' },
+            customFields: {
+              type: 'array',
+              items: { type: 'object', properties: { id: { type: 'string' }, field_value: {} }, required: ['id'] },
+              description: 'Custom field values: [{ id, field_value }]'
+            }
           },
           required: ['contactId']
         }
@@ -629,7 +640,12 @@ export class ContactTools {
       lastName: params.lastName,
       email: params.email,
       phone: params.phone,
-      tags: params.tags
+      tags: params.tags,
+      ...Object.fromEntries(
+        ['address1', 'city', 'state', 'postalCode', 'source', 'assignedTo', 'customFields']
+          .filter(k => (params as any)[k] !== undefined)
+          .map(k => [k, (params as any)[k]])
+      )
     });
 
     if (!response.success) {
