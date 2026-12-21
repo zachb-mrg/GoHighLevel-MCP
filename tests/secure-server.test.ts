@@ -122,3 +122,17 @@ test('works with the 2026-07-28 protocol that Claude opens with', async () => {
     await c.close();
   }
 });
+
+test('accepts a hello message with spare or null fields', async () => {
+  const params = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'c', version: '1' } };
+  const ok = { jsonrpc: '2.0', id: 0, method: 'initialize', params };
+  for (const body of [ok, { ...ok, extra: 1 }, { ...ok, params: { ...params, _meta: null } },
+    { ...ok, params: { ...params, _meta: { progressToken: null } } }, { id: 0, method: 'initialize', params }]) {
+    const r = await fetch(`${base}/mcp`, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${KEY}` }
+    });
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain('"serverInfo"');
+  }
+});
