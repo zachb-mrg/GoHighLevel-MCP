@@ -193,7 +193,8 @@ export function createApp(registry: Registry, accessKey: string, label: string):
   const auth: express.RequestHandler = (req, res, next) => {
     const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (keyOk(req.params.key) || (!req.params.key && keyOk(bearer))) { next(); return; }
-    res.status(404).json({ error: 'not found' });
+    if (req.params.key) { res.status(404).json({ error: 'not found' }); return; }
+    res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'unauthorized' });
   };
 
   const mcp: express.RequestHandler = async (req, res) => {

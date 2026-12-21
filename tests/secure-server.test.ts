@@ -39,9 +39,12 @@ const connect = async (url: string, headers?: Record<string, string>) => {
 const text = (r: any) => r.content[0].text as string;
 
 test('rejects a missing or wrong key, on every route', async () => {
-  for (const p of ['/mcp', '/wrong/mcp', '/sse', '/tools', '/calendar', '/api/cal/tasks', `/${KEY}/sse`]) {
+  for (const p of ['/wrong/mcp', '/sse', '/tools', '/calendar', '/api/cal/tasks', `/${KEY}/sse`]) {
     const r = await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     expect(r.status).toBe(404);
+  }
+  for (const headers of [{}, { Authorization: 'Bearer nope' }] as Record<string, string>[]) {
+    expect((await fetch(`${base}/mcp`, { method: 'POST', headers })).status).toBe(401);
   }
   expect((await fetch(`${base}/health`)).status).toBe(200);
 });
